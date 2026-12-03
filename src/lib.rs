@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! SigmaOS-3d-modeling: 3d modeling component model.
 //!
 //! Real implementation: modelings, events, validation, deterministic storage.
