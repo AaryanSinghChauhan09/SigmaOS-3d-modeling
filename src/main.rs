@@ -53,9 +53,10 @@ fn main() {
                 tris,
                 area
             );
-            if let Some(((minx, miny, minz), (maxx, maxy, maxz))) = m.bbox() {
+            if let Some(b) = m.bbox() {
                 println!(
-                    "bbox x:[{minx:.3},{maxx:.3}] y:[{miny:.3},{maxy:.3}] z:[{minz:.3},{maxz:.3}]"
+                    "bbox x:[{:.3},{:.3}] y:[{:.3},{:.3}] z:[{:.3},{:.3}]",
+                    b.min.x, b.max.x, b.min.y, b.max.y, b.min.z, b.max.z
                 );
             }
             println!(

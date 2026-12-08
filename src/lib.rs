@@ -16,6 +16,13 @@ pub struct Face {
     pub normals: Vec<usize>,
 }
 
+/// Axis-aligned bounding box (min corner, max corner).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BBox {
+    pub min: Vertex,
+    pub max: Vertex,
+}
+
 /// Parsed OBJ model.
 #[derive(Debug, Default, Clone)]
 pub struct Model {
@@ -30,21 +37,29 @@ pub struct Model {
 
 impl Model {
     /// Axis-aligned bounding box.
-    pub fn bbox(&self) -> Option<((f64, f64, f64), (f64, f64, f64))> {
+    pub fn bbox(&self) -> Option<BBox> {
         if self.vertices.is_empty() {
             return None;
         }
-        let mut min = (f64::MAX, f64::MAX, f64::MAX);
-        let mut max = (f64::MIN, f64::MIN, f64::MIN);
+        let mut min = Vertex {
+            x: f64::MAX,
+            y: f64::MAX,
+            z: f64::MAX,
+        };
+        let mut max = Vertex {
+            x: f64::MIN,
+            y: f64::MIN,
+            z: f64::MIN,
+        };
         for v in &self.vertices {
-            min.0 = min.0.min(v.x);
-            min.1 = min.1.min(v.y);
-            min.2 = min.2.min(v.z);
-            max.0 = max.0.max(v.x);
-            max.1 = max.1.max(v.y);
-            max.2 = max.2.max(v.z);
+            min.x = min.x.min(v.x);
+            min.y = min.y.min(v.y);
+            min.z = min.z.min(v.z);
+            max.x = max.x.max(v.x);
+            max.y = max.y.max(v.y);
+            max.z = max.z.max(v.z);
         }
-        Some((min, max))
+        Some(BBox { min, max })
     }
 
     /// Triangle count (faces with 3 verts; n-gons triangulated as n-2).
@@ -218,7 +233,8 @@ pub fn parse(text: &str) -> Result<Model, String> {
 /// ASCII preview: project vertices onto XY plane.
 pub fn ascii_preview(m: &Model, width: usize, height: usize) -> Vec<String> {
     let mut grid = vec![vec![' '; width]; height];
-    if let Some(((minx, miny, _), (maxx, maxy, _))) = m.bbox() {
+    if let Some(b) = m.bbox() {
+        let (minx, miny, maxx, maxy) = (b.min.x, b.min.y, b.max.x, b.max.y);
         let sx = if maxx > minx {
             (width - 1) as f64 / (maxx - minx)
         } else {
