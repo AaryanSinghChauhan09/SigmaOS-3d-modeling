@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-3d-modeling — Wavefront OBJ mesh parser & validator.
 
 /// A parsed vertex position.
