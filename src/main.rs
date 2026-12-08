@@ -1,164 +1,69 @@
-//! SigmaOS-3d-modeling — CLI over the persistent modeling store.
-//!
-//! Commands:
-//!   modeling add <id> <name> [kind] [detail]
-//!   modeling list
-//!   event add <id> <subject> [detail] [timestamp]
-//!   event list
-//!   stats
-//!
-//! Store location: `--store PATH`, `$SIGMAOS_3D_MODELING_STORE`, else
-//! `$XDG_STATE_HOME/sigmaos/3d-modeling.db`.
+use std::env;
+use std::fs;
 
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use sigmaos_3d_modeling::{Event, Modeling, ThreeDModeling};
-
-fn fail(msg: impl std::fmt::Display) -> ExitCode {
-    eprintln!("sigmaos-3d-modeling: {msg}");
-    ExitCode::FAILURE
-}
-
-fn usage() -> ! {
-    eprintln!(
-        "usage: sigmaos-3d-modeling [--store PATH] <command>\n\
-         \n\
-         commands:\n\
-         \x20 modeling add <id> <name> [kind] [detail]\n\
-         \x20 modeling list\n\
-         \x20 event add <id> <subject> [detail] [timestamp]\n\
-         \x20 event list\n\
-         \x20 stats"
-    );
-    std::process::exit(2);
-}
-
-fn store_path(args: &[String]) -> Result<(PathBuf, Vec<String>), ExitCode> {
-    let mut path = std::env::var("SIGMAOS_3D_MODELING_STORE")
-        .map(PathBuf::from)
-        .ok()
-        .or_else(|| {
-            std::env::var("XDG_STATE_HOME")
-                .ok()
-                .map(|d| PathBuf::from(d).join("sigmaos/3d-modeling.db"))
-        })
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join(".local/state/sigmaos/3d-modeling.db"))
-        })
-        .unwrap_or_else(|| PathBuf::from("3d-modeling.db"));
-    let mut rest = Vec::new();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if a == "--store" {
-            match it.next() {
-                Some(p) => path = PathBuf::from(p),
-                None => return Err(fail("--store requires a path")),
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 2 {
+        println!("usage: {} <file.obj> [preview WxH|info|validate]", args[0]);
+        return;
+    }
+    let text = match fs::read_to_string(&args[1]) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("error reading {}: {e}", args[1]);
+            std::process::exit(1);
+        }
+    };
+    let m = match sigmaos_3d_modeling::parse(&text) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("parse error: {e}");
+            std::process::exit(1);
+        }
+    };
+    match args.get(2).map(|s| s.as_str()).unwrap_or("info") {
+        "preview" => {
+            let (w, h) = args
+                .get(3)
+                .and_then(|s| s.split_once('x'))
+                .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                .unwrap_or((80, 24));
+            for row in sigmaos_3d_modeling::ascii_preview(&m, w, h) {
+                println!("{row}");
             }
-        } else {
-            rest.push(a.clone());
+        }
+        "validate" => {
+            let errs = m.validate();
+            if errs.is_empty() {
+                println!("OK: {} faces, {} vertices", m.faces.len(), m.vertices.len());
+            } else {
+                for e in errs {
+                    println!("ERR {e}");
+                }
+                std::process::exit(1);
+            }
+        }
+        _ => {
+            let tris = m.triangle_count();
+            let area = m.surface_area();
+            println!(
+                "vertices={} faces={} triangles={} area={:.4}",
+                m.vertices.len(),
+                m.faces.len(),
+                tris,
+                area
+            );
+            if let Some(((minx, miny, minz), (maxx, maxy, maxz))) = m.bbox() {
+                println!(
+                    "bbox x:[{minx:.3},{maxx:.3}] y:[{miny:.3},{maxy:.3}] z:[{minz:.3},{maxz:.3}]"
+                );
+            }
+            println!(
+                "objects={} materials={} groups={}",
+                m.objects.len(),
+                m.materials.len(),
+                m.groups.len()
+            );
         }
     }
-    Ok((path, rest))
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        usage();
-    }
-    let (path, rest) = match store_path(&args) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
-    let mut store = match ThreeDModeling::load_from(&path) {
-        Ok(s) => s,
-        Err(e) => return fail(format!("cannot load {}: {e}", path.display())),
-    };
-    let (cmd, rest) = match rest.split_first() {
-        Some((c, sub)) => (c.as_str(), sub),
-        None => usage(),
-    };
-
-    let mut dirty = false;
-    match cmd {
-        "modeling" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, name) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(n)) => (i.clone(), n.clone()),
-                    _ => usage(),
-                };
-                let kind = rest.get(3).cloned().unwrap_or_else(|| "default".into());
-                let detail = rest.get(4).cloned().unwrap_or_default();
-                match store.add_modeling(Modeling {
-                    id,
-                    name,
-                    kind,
-                    detail,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
-            }
-            Some("list") => {
-                for it in store.modelings() {
-                    println!("{}\t{}\t{}\t{}", it.id, it.name, it.kind, it.detail);
-                }
-            }
-            _ => usage(),
-        },
-        "event" => match rest.first().map(String::as_str) {
-            Some("add") => {
-                let (id, subject) = match (rest.get(1), rest.get(2)) {
-                    (Some(i), Some(s)) => (i.clone(), s.clone()),
-                    _ => usage(),
-                };
-                let detail = rest.get(3).cloned().unwrap_or_default();
-                let timestamp = match rest.get(4) {
-                    Some(t) => match t.parse::<u64>() {
-                        Ok(v) => v,
-                        Err(_) => return fail(format!("invalid timestamp: {t}")),
-                    },
-                    None => now(),
-                };
-                match store.add_event(Event {
-                    id,
-                    subject,
-                    detail,
-                    timestamp,
-                }) {
-                    Ok(()) => dirty = true,
-                    Err(e) => return fail(e),
-                }
-            }
-            Some("list") => {
-                for e in store.events() {
-                    println!("{}\t{}\t{}\t{}", e.id, e.subject, e.timestamp, e.detail);
-                }
-            }
-            _ => usage(),
-        },
-        "stats" => {
-            println!("modelings: {}", store.modeling_count());
-            println!("events: {}", store.event_count());
-        }
-        _ => usage(),
-    }
-
-    if dirty {
-        if let Err(e) = store.save_to(&path) {
-            return fail(format!("cannot save {}: {e}", path.display()));
-        }
-    }
-    ExitCode::SUCCESS
 }

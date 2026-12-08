@@ -1,240 +1,296 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-3d-modeling: 3d modeling component model.
-//!
-//! Real implementation: modelings, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! SigmaOS-3d-modeling — Wavefront OBJ mesh parser & validator.
 
-use std::collections::BTreeMap;
-use std::fmt;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Modeling {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub detail: String,
+/// A parsed vertex position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Vertex {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
+/// A parsed face (vertex indices, 1-based in file, 0-based here).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Face {
+    pub verts: Vec<usize>,
+    pub uvs: Vec<usize>,
+    pub normals: Vec<usize>,
 }
 
-#[derive(Debug)]
-pub enum ThreeDModelingError {
-    EmptyModelingName,
-    DuplicateModeling(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
+/// Parsed OBJ model.
+#[derive(Debug, Default, Clone)]
+pub struct Model {
+    pub vertices: Vec<Vertex>,
+    pub texcoords: Vec<(f64, f64)>,
+    pub normals: Vec<Vertex>,
+    pub faces: Vec<Face>,
+    pub objects: Vec<String>,
+    pub materials: Vec<String>,
+    pub groups: Vec<String>,
 }
 
-impl fmt::Display for ThreeDModelingError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyModelingName => write!(f, "modeling name must not be empty"),
-            Self::DuplicateModeling(id) => write!(f, "duplicate modeling {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
+impl Model {
+    /// Axis-aligned bounding box.
+    pub fn bbox(&self) -> Option<((f64, f64, f64), (f64, f64, f64))> {
+        if self.vertices.is_empty() {
+            return None;
         }
-    }
-}
-
-impl std::error::Error for ThreeDModelingError {}
-
-pub struct ThreeDModeling {
-    pub name: String,
-    modelings: BTreeMap<String, Modeling>,
-    events: BTreeMap<String, Event>,
-}
-
-impl ThreeDModeling {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            modelings: BTreeMap::new(),
-            events: BTreeMap::new(),
+        let mut min = (f64::MAX, f64::MAX, f64::MAX);
+        let mut max = (f64::MIN, f64::MIN, f64::MIN);
+        for v in &self.vertices {
+            min.0 = min.0.min(v.x);
+            min.1 = min.1.min(v.y);
+            min.2 = min.2.min(v.z);
+            max.0 = max.0.max(v.x);
+            max.1 = max.1.max(v.y);
+            max.2 = max.2.max(v.z);
         }
+        Some((min, max))
     }
 
-    pub fn add_modeling(&mut self, item: Modeling) -> Result<(), ThreeDModelingError> {
-        if item.name.trim().is_empty() {
-            return Err(ThreeDModelingError::EmptyModelingName);
-        }
-        let id = item.id.clone();
-        if self.modelings.contains_key(&id) {
-            return Err(ThreeDModelingError::DuplicateModeling(id.clone()));
-        }
-        self.modelings.insert(id, item);
-        Ok(())
-    }
-
-    pub fn modeling_count(&self) -> usize {
-        self.modelings.len()
-    }
-
-    pub fn get_modeling(&self, id: &str) -> Option<&Modeling> {
-        self.modelings.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), ThreeDModelingError> {
-        if event.subject.trim().is_empty() {
-            return Err(ThreeDModelingError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn modelings(&self) -> impl Iterator<Item = &Modeling> {
-        self.modelings.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.modelings.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, ThreeDModelingError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(ThreeDModelingError::Io(e)),
-        };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || ThreeDModelingError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_modeling(Modeling {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
+    /// Triangle count (faces with 3 verts; n-gons triangulated as n-2).
+    pub fn triangle_count(&self) -> usize {
+        self.faces
+            .iter()
+            .map(|f| {
+                if f.verts.len() >= 3 {
+                    f.verts.len() - 2
+                } else {
+                    0
                 }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
+            })
+            .sum()
+    }
+
+    /// Validate: index bounds + degenerate faces.
+    pub fn validate(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (i, f) in self.faces.iter().enumerate() {
+            for &v in &f.verts {
+                if v >= self.vertices.len() {
+                    out.push(format!(
+                        "face {}: vertex index {} out of range ({} vertices)",
+                        i,
+                        v,
+                        self.vertices.len()
+                    ));
                 }
-                _ => return Err(bad()),
+            }
+            for &n in &f.normals {
+                if n >= self.normals.len() {
+                    out.push(format!(
+                        "face {}: normal index {} out of range ({} normals)",
+                        i,
+                        n,
+                        self.normals.len()
+                    ));
+                }
+            }
+            if f.verts.len() < 3 {
+                out.push(format!(
+                    "face {}: degenerate ({} vertices)",
+                    i,
+                    f.verts.len()
+                ));
             }
         }
-        Ok(store)
+        out
     }
+
+    /// Surface area approximation (sum of triangle areas).
+    pub fn surface_area(&self) -> f64 {
+        let mut total = 0.0;
+        for f in &self.faces {
+            if f.verts.len() >= 3 {
+                // fan triangulation
+                for i in 1..f.verts.len() - 1 {
+                    if let (Some(a), Some(b), Some(c)) = (
+                        self.vertices.get(f.verts[0]),
+                        self.vertices.get(f.verts[i]),
+                        self.vertices.get(f.verts[i + 1]),
+                    ) {
+                        let ab = (b.x - a.x, b.y - a.y, b.z - a.z);
+                        let ac = (c.x - a.x, c.y - a.y, c.z - a.z);
+                        let cx = ab.1 * ac.2 - ab.2 * ac.1;
+                        let cy = ab.2 * ac.0 - ab.0 * ac.2;
+                        let cz = ab.0 * ac.1 - ab.1 * ac.0;
+                        total += 0.5 * (cx * cx + cy * cy + cz * cz).sqrt();
+                    }
+                }
+            }
+        }
+        total
+    }
+}
+
+/// Parse a Wavefront OBJ file.
+pub fn parse(text: &str) -> Result<Model, String> {
+    let mut m = Model::default();
+    for (lineno, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(kw) = parts.next() else { continue };
+        match kw {
+            "v" => {
+                let nums: Result<Vec<f64>, _> = parts.map(|s| s.parse::<f64>()).collect();
+                let n = nums.map_err(|e| format!("line {}: bad vertex: {}", lineno + 1, e))?;
+                if n.len() < 3 {
+                    return Err(format!("line {}: vertex needs 3 coords", lineno + 1));
+                }
+                m.vertices.push(Vertex {
+                    x: n[0],
+                    y: n[1],
+                    z: n[2],
+                });
+            }
+            "vt" => {
+                let nums: Vec<f64> = parts.filter_map(|s| s.parse().ok()).collect();
+                if nums.len() >= 2 {
+                    m.texcoords.push((nums[0], nums[1]));
+                }
+            }
+            "vn" => {
+                let nums: Result<Vec<f64>, _> = parts.map(|s| s.parse::<f64>()).collect();
+                let n = nums.map_err(|e| format!("line {}: bad normal: {}", lineno + 1, e))?;
+                if n.len() >= 3 {
+                    m.normals.push(Vertex {
+                        x: n[0],
+                        y: n[1],
+                        z: n[2],
+                    });
+                }
+            }
+            "f" => {
+                let mut face = Face {
+                    verts: vec![],
+                    uvs: vec![],
+                    normals: vec![],
+                };
+                for tok in parts {
+                    // v/vt/vn — OBJ is 1-based, possibly negative (relative)
+                    let segs: Vec<&str> = tok.split('/').collect();
+                    let vi = segs[0]
+                        .parse::<isize>()
+                        .map_err(|_| format!("line {}: bad face index '{}'", lineno + 1, tok))?;
+                    let to_idx = |i: isize, len: usize| -> Option<usize> {
+                        if i > 0 {
+                            Some((i - 1) as usize)
+                        } else if i < 0 {
+                            Some((len as isize + i) as usize)
+                        } else {
+                            None
+                        }
+                    };
+                    let Some(v) = to_idx(vi, m.vertices.len()) else {
+                        return Err(format!("line {}: face index 0 invalid", lineno + 1));
+                    };
+                    face.verts.push(v);
+                    if segs.len() > 1 && !segs[1].is_empty() {
+                        if let Ok(uv) = segs[1].parse::<isize>() {
+                            if let Some(u) = to_idx(uv, m.texcoords.len()) {
+                                face.uvs.push(u);
+                            }
+                        }
+                    }
+                    if segs.len() > 2 && !segs[2].is_empty() {
+                        if let Ok(n) = segs[2].parse::<isize>() {
+                            if let Some(nn) = to_idx(n, m.normals.len()) {
+                                face.normals.push(nn);
+                            }
+                        }
+                    }
+                }
+                if face.verts.len() >= 3 {
+                    m.faces.push(face);
+                }
+            }
+            "o" => m.objects.push(parts.collect::<Vec<_>>().join(" ")),
+            "usemtl" => m.materials.push(parts.collect::<Vec<_>>().join(" ")),
+            "g" => m.groups.push(parts.collect::<Vec<_>>().join(" ")),
+            _ => {} // mtllib, s, l, p, etc. ignored
+        }
+    }
+    Ok(m)
+}
+
+/// ASCII preview: project vertices onto XY plane.
+pub fn ascii_preview(m: &Model, width: usize, height: usize) -> Vec<String> {
+    let mut grid = vec![vec![' '; width]; height];
+    if let Some(((minx, miny, _), (maxx, maxy, _))) = m.bbox() {
+        let sx = if maxx > minx {
+            (width - 1) as f64 / (maxx - minx)
+        } else {
+            1.0
+        };
+        let sy = if maxy > miny {
+            (height - 1) as f64 / (maxy - miny)
+        } else {
+            1.0
+        };
+        for v in &m.vertices {
+            let px = ((v.x - minx) * sx).round() as usize;
+            let py = ((v.y - miny) * sy).round() as usize;
+            if px < width && py < height {
+                grid[py][px] = '*';
+            }
+        }
+        // draw edges
+        for f in &m.faces {
+            for i in 0..f.verts.len() {
+                let a = &m.vertices[f.verts[i]];
+                let b = &m.vertices[f.verts[(i + 1) % f.verts.len()]];
+                let steps = 64;
+                for s in 0..=steps {
+                    let t = s as f64 / steps as f64;
+                    let x = a.x + (b.x - a.x) * t;
+                    let y = a.y + (b.y - a.y) * t;
+                    let px = ((x - minx) * sx).round() as isize;
+                    let py = ((y - miny) * sy).round() as isize;
+                    if px >= 0 && px < width as isize && py >= 0 && py < height as isize {
+                        grid[py as usize][px as usize] = '.';
+                    }
+                }
+            }
+        }
+    }
+    grid.into_iter().map(|r| r.into_iter().collect()).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_modeling(id: &str, name: &str) -> Modeling {
-        Modeling {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+    #[test]
+    fn parse_cube() {
+        let t = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n";
+        let m = parse(t).unwrap();
+        assert_eq!(m.vertices.len(), 4);
+        assert_eq!(m.faces.len(), 1);
+        assert_eq!(m.triangle_count(), 2);
+        assert!(m.validate().is_empty());
     }
 
     #[test]
-    fn test_create() {
-        let m = ThreeDModeling::new("ThreeDModeling");
-        assert_eq!(m.name, "ThreeDModeling");
-        assert_eq!(m.modeling_count(), 0);
-        assert_eq!(m.event_count(), 0);
+    fn negative_indices() {
+        let t = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf -3 -2 -1\n";
+        let m = parse(t).unwrap();
+        assert_eq!(m.faces[0].verts, vec![0, 1, 2]);
     }
 
     #[test]
-    fn test_add_modeling() {
-        let mut m = ThreeDModeling::new("ThreeDModeling");
-        m.add_modeling(sample_modeling("a1", "Alpha")).unwrap();
-        assert_eq!(m.modeling_count(), 1);
-        assert!(m.get_modeling("a1").is_some());
+    fn out_of_range_detected() {
+        let t = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 99\n";
+        let m = parse(t).unwrap();
+        assert!(m.validate().iter().any(|e| e.contains("out of range")));
     }
 
     #[test]
-    fn test_empty_name_rejected() {
-        let mut m = ThreeDModeling::new("ThreeDModeling");
-        assert!(m.add_modeling(sample_modeling("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = ThreeDModeling::new("ThreeDModeling");
-        m.add_modeling(sample_modeling("x", "One")).unwrap();
-        assert!(m.add_modeling(sample_modeling("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = ThreeDModeling::new("ThreeDModeling");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn triangle_mesh_area() {
+        // unit right triangle in z=0 plane: legs 1,1 → area 0.5
+        let t = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        let m = parse(t).unwrap();
+        assert!((m.surface_area() - 0.5).abs() < 1e-9);
     }
 }
