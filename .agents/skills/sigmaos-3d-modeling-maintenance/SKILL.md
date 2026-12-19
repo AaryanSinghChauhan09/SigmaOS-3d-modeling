@@ -1,6 +1,6 @@
 ---
 name: sigmaos-3d-modeling-maintenance
-description: Maintain SigmaOS-3d-modeling (system): 3D modeling component for SigmaOS
+description: "Maintain SigmaOS-3d-modeling (system): 3D modeling component for SigmaOS"
 ---
 
 # SigmaOS-3d-modeling Maintenance & Parity Skill
