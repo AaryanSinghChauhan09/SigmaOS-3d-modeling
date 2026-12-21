@@ -1,6 +1,6 @@
 # SigmaOS-3d-modeling Component Wiki
 
-3D modeling component for SigmaOS
+Wavefront OBJ mesh parser & validator
 
 ## Overview
 
