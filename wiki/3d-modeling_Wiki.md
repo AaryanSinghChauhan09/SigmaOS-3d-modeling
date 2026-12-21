@@ -6,7 +6,7 @@ Wavefront OBJ mesh parser & validator
 
 SigmaOS-3d-modeling is a SigmaOS component. **Language:** rust · **Tier:** 2 · **Stability:** beta
 
-**Provides:** `component`
+**Provides:** `sigmaos-3d-modeling`
 
 **Depends on:** `SigmaOS-system`
 
