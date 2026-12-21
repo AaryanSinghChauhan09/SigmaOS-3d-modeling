@@ -3,7 +3,7 @@ name = "SigmaOS-3d-modeling"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "3D modeling component for SigmaOS"
+description = "Wavefront OBJ mesh parser & validator"
 upstream = []
 
 [contract]
