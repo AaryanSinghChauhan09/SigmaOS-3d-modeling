@@ -7,7 +7,7 @@ description = "Wavefront OBJ mesh parser & validator"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-3d-modeling"]
 depends_on = ["SigmaOS-system"]
 
 [maturity]
