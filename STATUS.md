@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** 3D modeling component for SigmaOS
+- **Description:** Wavefront OBJ mesh parser & validator
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-3d-modeling` · Version `0.1.0` · Kind `common_lib` · Category `Developer Tools`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No

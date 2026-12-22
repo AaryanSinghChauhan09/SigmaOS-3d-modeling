@@ -1,6 +1,6 @@
 # SigmaOS-3d-modeling
 
-- **Description:** 3D modeling component for SigmaOS
+- **Description:** Wavefront OBJ mesh parser & validator
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~384 non-empty LOC
 - **Tests:** `tests/` present
