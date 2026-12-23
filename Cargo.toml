@@ -3,6 +3,7 @@ name = "SigmaOS-3d-modeling"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
+repository = "https://github.com/AaryanSinghChauhan09/SigmaOS-3d-modeling"
 description = "Wavefront OBJ mesh parser & validator"
 
 [lib]
